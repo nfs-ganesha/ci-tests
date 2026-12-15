@@ -89,14 +89,19 @@ def test_install_dependencies_for_checkpatch_fsal(all_nodes):
     _, code = run_cmd(session, "dnf -yq install git git-clang-format python3")
     assert code == 0, f"Failed to install dependencies for checkpatch and Clang"
 
-    logger.info("Installing dependencies on remote node for FSAL: %s", server_node)
-    _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release yum-utils")
-    assert code == 0, f"Failed to install dependencies for FSAL"
-
     duffy_session = DuffySession()
     version = duffy_session.centos_version
 
-    basic_packages = "yum-utils centos-release-ceph-tentacle epel-release"
+    # Gluster release package is CS9-only (Storage SIG has no Gluster on CS10)
+    logger.info("Installing dependencies on remote node for FSAL: %s", server_node)
+    if version.startswith("10"):
+        _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release yum-utils")
+        basic_packages = "yum-utils centos-release-ceph-tentacle epel-release"
+    else:
+        # CS9 and older — existing path
+        _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release centos-release-gluster yum-utils")
+        basic_packages = "centos-release-gluster yum-utils centos-release-ceph-tentacle epel-release"
+    assert code == 0, f"Failed to install dependencies for FSAL"
 
     build_requires_common = "git bison cmake dbus-devel flex gcc-c++ krb5-devel libacl-devel libblkid-devel libcap-devel redhat-rpm-config rpm-build xfsprogs-devel openssl-devel rdma-core-devel"
     build_requires_gpfs_vfs = ""
@@ -104,7 +109,7 @@ def test_install_dependencies_for_checkpatch_fsal(all_nodes):
     build_requires_extra_common = "libnsl2-devel libnfsidmap-devel libwbclient-devel userspace-rcu-devel"
     build_requires_extra_cephfs_vfs_rgw = "libcephfs-devel"
     build_requires_extra_rgw = "librgw-devel"
-    build_requires_extra_centos10 = "python3-build python3-wheel"
+    build_requires_extra_centos10 = "python3-build python3-wheel python3-setuptools python3-installer"
 
     if version.startswith("9"):
         logger.info("Install packages for CentOS 9")
@@ -115,8 +120,9 @@ def test_install_dependencies_for_checkpatch_fsal(all_nodes):
         _, code = run_cmd(session, f"dnf install --enablerepo=crb -y {basic_packages} {build_requires_common} {build_requires_gpfs_vfs} {build_requires_extra_common} {build_requires_extra_cephfs_vfs_rgw} {build_requires_extra_rgw} {build_requires_extra_centos10}")
         assert code == 0, f"Failed to install dependencies for CentOS 10"
     else:
+        # Existing non-CS10 path (no CS10-only python packages)
         logger.info("Install packages for other CentOS")
-        _, code = run_cmd(session, f"dnf install --enablerepo=crb -y {basic_packages} {build_requires_common} {build_requires_gpfs_vfs} {build_requires_extra_common} {build_requires_extra_cephfs_vfs_rgw} {build_requires_extra_rgw} {build_requires_extra_centos10}")
+        _, code = run_cmd(session, f"dnf install --enablerepo=crb -y {basic_packages} {build_requires_common} {build_requires_gpfs_vfs} {build_requires_extra_common} {build_requires_extra_cephfs_vfs_rgw} {build_requires_extra_rgw}")
         assert code == 0, f"Failed to install dependencies for other CentOS"
 
 
@@ -130,6 +136,10 @@ def setup_install_client_deps(client_node):
     common_deps = "git gcc nfs-utils"
     cthon_deps = "time make libtirpc-devel"
     pynfs_deps = "redhat-rpm-config krb5-devel python3-devel python3-gssapi python3-ply"
+    # CS10 base has no setuptools by default; required for pynfs `python3 setup.py build`
+    version = DuffySession().centos_version
+    if version.startswith("10"):
+        pynfs_deps = f"{pynfs_deps} python3-setuptools"
     _, code = run_cmd(session, f"yum --enablerepo=crb install -y {common_deps} {cthon_deps} {pynfs_deps}")
     assert code == 0, f"Failed to install NFS client dependencies"
 
@@ -145,7 +155,7 @@ def setup_node_pynfs_cthon(server_node):
 
     build_requires_cthon = "git bison cmake dbus-devel flex gcc-c++ krb5-devel libacl-devel libblkid-devel libcap-devel redhat-rpm-config rpm-build xfsprogs-devel openssl-devel lvm2 rdma-core-devel"
     build_requires_extra_cthon = "libnsl2-devel libnfsidmap-devel libwbclient-devel userspace-rcu-devel libcephfs-devel lua-devel"
-    build_requires_extra_centos10 = "python3-build python3-wheel"
+    build_requires_extra_centos10 = "python3-build python3-wheel python3-setuptools python3-installer"
 
     if version.startswith("9"):
         logger.info("Install packages for CentOS 9")
@@ -162,10 +172,16 @@ def setup_node_pynfs_cthon(server_node):
 
 def setup_node_vfs(server_node):
     session = RemoteSession(node_ip=server_node, user="root")
-    
-    logger.info("Installing dependencies on remote node for VFS %s", server_node)
-    run_cmd(session, "dnf -y install yum-utils centos-release-ceph-tentacle epel-release rpcbind")
 
+    duffy_session = DuffySession()
+    version = duffy_session.centos_version
+
+    logger.info("Installing dependencies on remote node for VFS %s", server_node)
+    if version.startswith("10"):
+        run_cmd(session, "dnf -y install yum-utils centos-release-ceph-tentacle epel-release rpcbind")
+    else:
+        # CS9 and older — existing path
+        run_cmd(session, "dnf -y install centos-release-gluster yum-utils centos-release-ceph-tentacle epel-release rpcbind")
 
     logger.info("Starting rpcbind service on remote node for VFS %s", server_node)
     run_cmd(session, "systemctl start rpcbind")
@@ -174,13 +190,11 @@ def setup_node_vfs(server_node):
     run_cmd(session, "setenforce 0")
     # run_cmd(session, "systemctl stop firewalld")
 
-    duffy_session = DuffySession() 
-    version = duffy_session.centos_version
-
     build_requires_vfs = "git bison flex cmake gcc-c++ libacl-devel krb5-devel dbus-devel rpm-build redhat-rpm-config gdb libblkid-devel libcap-devel xfsprogs-devel openssl-devel rdma-core-devel"
     build_requires_extra_vfs= "libnsl2-devel libnfsidmap-devel libwbclient-devel userspace-rcu-devel libcephfs-devel python3-devel"
     build_requires_add_on_vfs = "selinux-policy-devel sqlite"
-    build_requires_extra_centos10 = "python3-build python3-wheel"
+    # python3-installer required by nfs-ganesha.spec rpmbuild on CS10
+    build_requires_extra_centos10 = "python3-build python3-wheel python3-setuptools python3-installer"
 
     if version.startswith("9"):
         logger.info("Install packages for CentOS 9")
@@ -191,6 +205,7 @@ def setup_node_vfs(server_node):
         _, code = run_cmd(session, f"dnf install --enablerepo=crb -y {build_requires_vfs} {build_requires_extra_vfs} {build_requires_add_on_vfs} {build_requires_extra_centos10}")
         assert code == 0, f"Failed to install dependencies for CentOS 10"
     else:
+        # Existing non-CS10 path
         logger.info("Install packages for other CentOS")
         _, code = run_cmd(session, f"dnf install --enablerepo=crb -y {build_requires_vfs} {build_requires_extra_vfs} {build_requires_add_on_vfs}")
         assert code == 0, f"Failed to install dependencies for other CentOS"

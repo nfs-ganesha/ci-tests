@@ -5,6 +5,9 @@ from ci_utils.common.helpers import run_cmd
 from ci_utils.common.logger import get_logger, set_test_name
 logger = get_logger(__name__)
 
+# rpcinfo service names needed for NFSv3 client mounts (2049/nfs usually already open)
+_NFS_V3_FIREWALL_SERVICES = ("portmapper", "mountd", "nlockmgr")
+
 
 class GaneshaManager:
     """
@@ -71,6 +74,7 @@ EXPORT {{
     def write_conf(self):
         """Write ganesha.conf to remote system."""
         conf_content = self._generate_conf()
+        run_cmd(self.session, "mkdir -p /etc/ganesha")
         run_cmd(self.session, f"echo '{conf_content}' > /etc/ganesha/ganesha.conf")
         run_cmd(self.session, "cat /etc/ganesha/ganesha.conf")
         logger.info("[OK] ganesha.conf written")
@@ -82,13 +86,86 @@ EXPORT {{
         run_cmd(self.session, "chown root:root /var/run/ganesha /var/lib/nfs/ganesha")
         logger.info("[OK] Ganesha directories prepared")
 
+    def _discover_rpc_ports(self):
+        """Return {service: port} from rpcinfo -p (tcp preferred)."""
+        out, code = run_cmd(self.session, "rpcinfo -p", check=False)
+        if code != 0 or not out:
+            logger.warning("rpcinfo -p failed; cannot discover NFS service ports")
+            return {}
+
+        logger.info("rpcinfo output:\n%s", out)
+        discovered = {}
+        # program vers proto port service
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) < 5 or not parts[3].isdigit():
+                continue
+            proto, port, service = parts[2], parts[3], parts[4]
+            if service not in _NFS_V3_FIREWALL_SERVICES:
+                continue
+            # Prefer tcp; keep first seen proto if tcp not present yet
+            if service not in discovered or proto == "tcp":
+                discovered[service] = (port, proto)
+        return {svc: port for svc, (port, _proto) in discovered.items()}
+
+    def open_nfs_v3_ports(self):
+        """
+        Open NFSv3 helper ports from rpcinfo (portmapper/mountd/nlockmgr).
+        Does not open 2049/nfs and does not stop firewalld.
+        Must run after Ganesha is registered with rpcbind.
+        """
+        run_cmd(self.session, "systemctl start rpcbind", check=False)
+
+        _, fw_code = run_cmd(self.session, "systemctl is-active firewalld", check=False)
+        if fw_code != 0:
+            logger.info("[SKIP] firewalld is not active; no ports to open")
+            return
+
+        ports = self._discover_rpc_ports()
+        if not ports:
+            logger.warning("No NFSv3 helper ports discovered via rpcinfo")
+            return
+
+        logger.info("Discovered NFSv3 firewall ports: %s", ports)
+        for service, port in ports.items():
+            for permanent in ("", " --permanent"):
+                run_cmd(
+                    self.session,
+                    f"firewall-cmd --zone=public --add-port={port}/tcp{permanent}",
+                    check=False,
+                )
+            logger.info("Opened firewall port %s/tcp for %s", port, service)
+
+        list_out, _ = run_cmd(self.session, "firewall-cmd --list-ports", check=False)
+        logger.info("Active firewall ports: %s", list_out)
+
     def start(self):
-        """Start ganesha service and verify it is running."""
+        """Start ganesha service and verify it is listening for NFS."""
+        run_cmd(self.session, "systemctl start rpcbind", check=False)
         run_cmd(self.session, "ganesha.nfsd -f /etc/ganesha/ganesha.conf -L /var/log/ganesha.log")
-        if run_cmd(self.session, "pgrep ganesha", check=False):
-            logger.info("[OK] NFS-Ganesha is running")
-        else:
-            raise RuntimeError("NFS-Ganesha failed to start")
+        for attempt in range(30):
+            pgrep_out, pgrep_code = run_cmd(
+                self.session, "pgrep -x ganesha.nfsd || pgrep ganesha", check=False
+            )
+            listen_out, _ = run_cmd(
+                self.session, "ss -lntp | grep -E ':2049\\b' || true", check=False
+            )
+            if pgrep_code == 0 and pgrep_out.strip() and listen_out.strip():
+                logger.info("[OK] NFS-Ganesha is running and listening on 2049")
+                return
+            time.sleep(1)
+            logger.warning(
+                "Waiting for Ganesha NFS listen on 2049 (attempt %s/30); pgrep=%s listen=%s",
+                attempt + 1,
+                pgrep_out.strip() or "<none>",
+                listen_out.strip() or "<none>",
+            )
+
+        log_content, _ = run_cmd(self.session, "cat /var/log/ganesha.log", check=False)
+        raise RuntimeError(
+            "NFS-Ganesha failed to become ready on port 2049.\n"
+            f"ganesha.log:\n{log_content}"
+        )
 
     def stop(self):
         """Stop ganesha service if running."""
@@ -135,3 +212,5 @@ EXPORT {{
         self.write_conf()
         self.prepare_dirs()
         self.start()
+        # After Ganesha registers with rpcbind, open dynamic NFSv3 helper ports
+        self.open_nfs_v3_ports()

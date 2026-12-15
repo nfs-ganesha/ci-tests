@@ -37,6 +37,9 @@ NFS_GANESHA_REPO = os.path.join(WORKSPACE, "nfs-ganesha")
 FAILURE_FILE = os.path.join(WORKSPACE, "failures")
 os.makedirs(FAILURE_FILE, exist_ok=True)
 
+# Shared status so CephFS fixtures skip instead of ERROR'ing when FSAL build failed.
+_fsal_build_status = {"passed": None, "detail": ""}
+
 GPFS_GDB_CMD = (
     "'gdb -q -batch "
     "-ex \"set debuginfod enabled on\" "
@@ -183,6 +186,14 @@ def attach_test_name(request):
 
 @pytest.fixture(scope="module")
 def cephfs_env(remote_sessions):
+    # Fixture setup runs even when pytest-dependency would skip the test body.
+    # Skip here so a prior FSAL build failure is not reported as a setup ERROR.
+    if _fsal_build_status["passed"] is not True:
+        pytest.skip(
+            _fsal_build_status["detail"]
+            or "Skipping CephFS setup: FSAL CephFS build did not succeed"
+        )
+
     logger.info("\n" + "=" * 80 + "\n[Fixture] Setting up CephFS + Ganesha\n" + "=" * 80)
 
     server = remote_sessions["servers"][0]
@@ -361,8 +372,14 @@ local-hostname: {vm_name}
     # Update Python on VM
     # -----------------------
     logger.info("Updating Python on VM")
-    run_cmd(vm_session, "dnf install python3.11 -y")
-    bin_path, _ = run_cmd(vm_session, "which python3.11")
+    if version.startswith("10"):
+        run_cmd(vm_session, "dnf install -y python3")
+        bin_path, _ = run_cmd(vm_session, "which python3")
+    else:
+        # CS9 and older — existing path
+        run_cmd(vm_session, "dnf install python3.11 -y")
+        bin_path, _ = run_cmd(vm_session, "which python3.11")
+    logger.info("Using ANSIBLE_PYTHON_INTERPRETER=%s", bin_path)
     run_cmd(vm_session, f"export ANSIBLE_PYTHON_INTERPRETER={bin_path}")
     
     # -----------------------
@@ -423,11 +440,17 @@ def test_cephfs_fsal(remote_sessions, reserved_nodes, cmake_flags):
         "make -j$(nproc) && make install", check=False
     )
     logger.info("Build completed with code: %s", code)
+    if code != 0:
+        _fsal_build_status["passed"] = False
+        _fsal_build_status["detail"] = (
+            f"FSAL CephFS cmake/make/install failed with exit code {code}"
+        )
+        assert False, _fsal_build_status["detail"]
+
+    _fsal_build_status["passed"] = True
     logger.info(f"Installing dependencies on server node {server_ip}")
     for sess in remote_sessions["servers"]:
         setup_server_node_pynfs_cthon(sess)
-    
-    assert code == 0, f"FSAL CephFS tests failed"
     
 @pytest.mark.timeout(1200)
 @pytest.mark.dependency(name="test_bringup_cephfs", depends=["test_cephfs_fsal"])
