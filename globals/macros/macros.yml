@@ -113,8 +113,8 @@
     parameters:
     - choice:
         choices:
-        - "9s"
         - "10s"
+        - "9s"
         description: 'CentOS version to run the tests on (server + client)'
         name: CENTOS_VERSION
     - choice:

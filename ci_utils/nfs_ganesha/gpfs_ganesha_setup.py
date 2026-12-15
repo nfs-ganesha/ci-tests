@@ -83,7 +83,10 @@ class GPFSGaneshaManager:
             version = version.strip()
             logger.info("CentOS Version for GPFS: %s", version)
             if version.startswith("10"):
-                ADDITIONAL_PACKAGES = "python3-build python3-wheel python3-installer"
+                ADDITIONAL_PACKAGES = "python3-build python3-wheel python3-setuptools python3-installer"
+            else:
+                # CS9 and older — existing path (no CS10-only python packages)
+                ADDITIONAL_PACKAGES = ""
         elif self.system_type == "baremetal" or self.system_type == "openstack":
             # Detect RHEL version and arch
             release_out, _ = run_cmd(self.session, "cat /etc/redhat-release")
@@ -146,21 +149,40 @@ class GPFSGaneshaManager:
         rpm_arch, _ = run_cmd(self.session, "rpm -E '%{_arch}'")
         logger.info("RPM Arch: %s", rpm_arch)
 
-        ganesha_version, _ = run_cmd(
-            self.session,
-            f"bash -c 'cd {build_dir} && rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' -p *.src.rpm'"
-        )
+        rhel_ver, _ = run_cmd(self.session, "rpm -E %{rhel}")
+        rhel_ver = rhel_ver.strip()
+        if rhel_ver.startswith("10"):
+            # CS10 via jump host: avoid bash -c (quotes are stripped and cd never runs).
+            # Use absolute paths like the working `ls {build_dir}/nfs-ganesha-*.tar.gz` pattern.
+            src_rpm_out, _ = run_cmd(self.session, f"ls {build_dir}/*.src.rpm")
+            src_rpm = src_rpm_out.strip().splitlines()[0]
+            ganesha_version, _ = run_cmd(
+                self.session,
+                f"rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' -p {src_rpm}",
+            )
+            ntirpc_check_cmd = f"ls {build_dir}/{rpm_arch}/libntirpc-devel*.rpm || true"
+            ntirpc_ver_fmt = (
+                f"rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' -p {build_dir}/{rpm_arch}/libntirpc-devel*.rpm"
+            )
+        else:
+            # CS9 and older — existing path
+            ganesha_version, _ = run_cmd(
+                self.session,
+                f"bash -c 'cd {build_dir} && rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' -p *.src.rpm'",
+            )
+            ntirpc_check_cmd = f"bash -c 'cd {build_dir} && ls {rpm_arch}/libntirpc-devel*.rpm || true'"
+            ntirpc_ver_fmt = (
+                f"bash -c 'cd {build_dir} && rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' "
+                f"-p {rpm_arch}/libntirpc-devel*.rpm'"
+            )
+
         logger.info("Ganesha Version: %s", ganesha_version)
 
         # Check for NTIRPC
-        ntirpc_check_cmd = f"bash -c 'cd {build_dir} && ls {rpm_arch}/libntirpc-devel*.rpm || true'"
         ntirpc_files, _ = run_cmd(self.session, ntirpc_check_cmd)
 
         if ntirpc_files.strip():
-            ntirpc_version, _ = run_cmd(
-                self.session,
-                f"bash -c 'cd {build_dir} && rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' -p {rpm_arch}/libntirpc-devel*.rpm'"
-            )
+            ntirpc_version, _ = run_cmd(self.session, ntirpc_ver_fmt)
             ntirpc_rpm = f"{rpm_arch}/libntirpc-{ntirpc_version}.{rpm_arch}.rpm"
             logger.info("NTIRPC Version: %s", ntirpc_version)
             logger.info("NTIRPC RPM: %s", ntirpc_rpm)

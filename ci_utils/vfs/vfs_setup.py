@@ -18,19 +18,30 @@ class VFSVolumeExporter:
         self.security_label = security_label
         self.export_conf = f"/etc/ganesha/exports/export.{self.vfs_volume}.conf"
 
+    def _centos_version(self) -> str:
+        version, _ = run_cmd(self.session, "rpm -E %{rhel}")
+        return version.strip()
+
     # -------------------------------
     # Setup ganesha environment
     # -------------------------------
     def setup_environment(self):
         logger.info("[TEST]: Setting up ganesha environment...")
-        run_cmd(self.session, "mkdir -p /usr/libexec/ganesha")
-        run_cmd(self.session, "cd /usr/libexec/ganesha && dnf -y install wget")
-        run_cmd(
-            self.session,
-            "cd /usr/libexec/ganesha && "
-            "wget https://raw.githubusercontent.com/gluster/glusterfs/release-3.10/extras/ganesha/scripts/dbus-send.sh"
-        )
-        run_cmd(self.session, "chmod 755 /usr/libexec/ganesha/dbus-send.sh")
+        version = self._centos_version()
+        if version.startswith("10"):
+            # CS10: dbus-send is in dbus-tools and not always installed by default
+            run_cmd(self.session, "dnf -y install wget dbus-tools")
+            run_cmd(self.session, "mkdir -p /usr/libexec/ganesha /etc/ganesha/exports")
+        else:
+            # CS9 and older — existing path
+            run_cmd(self.session, "mkdir -p /usr/libexec/ganesha")
+            run_cmd(self.session, "cd /usr/libexec/ganesha && dnf -y install wget")
+            run_cmd(
+                self.session,
+                "cd /usr/libexec/ganesha && "
+                "wget https://raw.githubusercontent.com/gluster/glusterfs/release-3.10/extras/ganesha/scripts/dbus-send.sh"
+            )
+            run_cmd(self.session, "chmod 755 /usr/libexec/ganesha/dbus-send.sh")
 
     # -------------------------------
     # Configure export
@@ -41,17 +52,27 @@ class VFSVolumeExporter:
         run_cmd(self.session, f"chmod ugo+w /{self.vfs_volume}")
         run_cmd(self.session, "mkdir -p /etc/ganesha/exports")
 
+        version = self._centos_version()
+        if version.startswith("10"):
+            # CS10: lowercase bools; call dbus-send directly (old gluster script is unreliable)
+            disable_acl = "false" if self.enable_acl else "true"
+            security_label = "true" if self.security_label else "false"
+        else:
+            # CS9 and older — existing path
+            disable_acl = str(not self.enable_acl).capitalize()
+            security_label = str(self.security_label).capitalize()
+
         export_conf_content = f"""
 EXPORT {{
     Export_Id = 2;
     Path = "/{self.vfs_volume}";
     Pseudo = "/{self.vfs_volume}";
     Access_type = RW;
-    Disable_ACL = {str(not self.enable_acl).capitalize()};
+    Disable_ACL = {disable_acl};
     Protocols = "3","4";
     Transports = "UDP","TCP";
     SecType = "sys";
-    Security_Label = {str(self.security_label).capitalize()};
+    Security_Label = {security_label};
     FSAL {{
         Name = VFS;
     }}
@@ -62,7 +83,20 @@ EXPORT {{
         cmd = f"echo '{export_conf_content}' > {self.export_conf}"
         run_cmd(self.session, cmd)
         run_cmd(self.session, f"echo '%include \"{self.export_conf}\"' >> /etc/ganesha/ganesha.conf")
-        run_cmd(self.session, f"/usr/libexec/ganesha/dbus-send.sh /etc/ganesha on {self.vfs_volume}")
+
+        if version.startswith("10"):
+            add_export_cmd = (
+                "dbus-send --system --dest=org.ganesha.nfsd /org/ganesha/nfsd/ExportMgr "
+                f"org.ganesha.nfsd.exportmgr.AddExport string:{self.export_conf} "
+                f'string:"EXPORT(Path=/{self.vfs_volume})"'
+            )
+            _, dbus_rc = run_cmd(self.session, add_export_cmd, check=False)
+            if dbus_rc != 0:
+                logger.warning("dbus AddExport failed (rc=%s); restarting nfs-ganesha to load export", dbus_rc)
+                run_cmd(self.session, "systemctl restart nfs-ganesha")
+        else:
+            # CS9 and older — existing path
+            run_cmd(self.session, f"/usr/libexec/ganesha/dbus-send.sh /etc/ganesha on {self.vfs_volume}")
 
     # -------------------------------
     # Validate export

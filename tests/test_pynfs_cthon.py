@@ -647,8 +647,14 @@ local-hostname: {vm_name}
         # Update Python on VM
         # -----------------------
         logger.info("Updating Python on VM")
-        run_cmd(vm_session, "dnf install python3.11 -y")
-        bin_path, _ = run_cmd(vm_session, "which python3.11")
+        if version.startswith("10"):
+            run_cmd(vm_session, "dnf install -y python3")
+            bin_path, _ = run_cmd(vm_session, "which python3")
+        else:
+            # CS9 and older — existing path
+            run_cmd(vm_session, "dnf install python3.11 -y")
+            bin_path, _ = run_cmd(vm_session, "which python3.11")
+        logger.info("Using ANSIBLE_PYTHON_INTERPRETER=%s", bin_path)
         run_cmd(vm_session, f"export ANSIBLE_PYTHON_INTERPRETER={bin_path}")
         
         # -----------------------
