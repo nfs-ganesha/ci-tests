@@ -42,7 +42,7 @@ class GPFSGaneshaManager:
     # -------------------------------
     def intall_pre_reqs_on_vm(self):
         logger.info("[STEP]: Installing pre-requisite packages for GPFS and Ganesha on the VM")
-        run_cmd(self.session, "dnf install -y rpcbind yum-utils centos-release-ceph-tentacle epel-release unzip --skip-broken")
+        run_cmd(self.session, "dnf install -y rpcbind yum-utils centos-release-ceph-umbrella epel-release unzip --skip-broken")
         run_cmd(self.session, "systemctl start rpcbind")
         run_cmd(self.session, " sudo setenforce 0")
         run_cmd(self.session, "sudo systemctl stop firewalld", check=False)
