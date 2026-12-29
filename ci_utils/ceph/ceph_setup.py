@@ -69,7 +69,14 @@ class CephGaneshaSetup:
         target_sessions = [self.session] + self.extra_sessions 
         for sess in target_sessions:
             run_cmd(sess, "dnf install -y cephadm")
-            run_cmd(sess, "dnf install -y ceph")
+            # Tentacle (20.x) was built against thrift 0.20. EPEL 10.4 ships
+            # thrift0.25 (Obsoletes: thrift) and parquet-libs rebuilt for it,
+            # so a plain `dnf install ceph` fails depsolve. Exclude thrift0.25
+            # and allow a non-best parquet that still links thrift 0.20.
+            run_cmd(
+                sess,
+                "dnf install -y ceph --exclude='thrift0.25*' --nobest",
+            )
 
         logger.info("[STEP]: Bootstrapping Ceph cluster")
         run_cmd(
