@@ -25,12 +25,12 @@ def install_checkpatch_fsal_dependencies(session) -> None:
 
     # FSAL pre-requisites: gluster release package is CS9-only (Storage SIG has no Gluster on CS10)
     if version.startswith("10"):
-        cmd = "dnf -y install centos-release-ceph-tentacle epel-release yum-utils"
-        basic_packages = "yum-utils centos-release-ceph-tentacle epel-release"
+        cmd = "dnf -y install centos-release-ceph-umbrella epel-release yum-utils"
+        basic_packages = "yum-utils centos-release-ceph-umbrella epel-release"
     else:
         # CS9 and older — existing path
-        cmd = "dnf -y install centos-release-ceph-tentacle epel-release centos-release-gluster yum-utils"
-        basic_packages = "centos-release-gluster yum-utils centos-release-ceph-tentacle epel-release"
+        cmd = "dnf -y install centos-release-ceph-umbrella epel-release centos-release-gluster yum-utils"
+        basic_packages = "centos-release-gluster yum-utils centos-release-ceph-umbrella epel-release"
 
     _, code = run_cmd(session, cmd)
     if code != 0:
@@ -72,7 +72,7 @@ def setup_install_client_deps_cthon_pynfs(session):
 
 def setup_server_node_pynfs_cthon(session):    
     logger.info("Installing dependencies on remote node for PyNFS & Cthon")
-    _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release dnf-plugins-core")
+    _, code = run_cmd(session, "dnf -y install centos-release-ceph-umbrella epel-release dnf-plugins-core")
     assert code == 0, f"Failed to install dependencies for PyNFS & Cthon"
 
     duffy_session = DuffySession()

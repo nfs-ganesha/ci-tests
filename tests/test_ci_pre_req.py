@@ -95,12 +95,12 @@ def test_install_dependencies_for_checkpatch_fsal(all_nodes):
     # Gluster release package is CS9-only (Storage SIG has no Gluster on CS10)
     logger.info("Installing dependencies on remote node for FSAL: %s", server_node)
     if version.startswith("10"):
-        _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release yum-utils")
-        basic_packages = "yum-utils centos-release-ceph-tentacle epel-release"
+        _, code = run_cmd(session, "dnf -y install centos-release-ceph-umbrella epel-release yum-utils")
+        basic_packages = "yum-utils centos-release-ceph-umbrella epel-release"
     else:
         # CS9 and older — existing path
-        _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release centos-release-gluster yum-utils")
-        basic_packages = "centos-release-gluster yum-utils centos-release-ceph-tentacle epel-release"
+        _, code = run_cmd(session, "dnf -y install centos-release-ceph-umbrella epel-release centos-release-gluster yum-utils")
+        basic_packages = "centos-release-gluster yum-utils centos-release-ceph-umbrella epel-release"
     assert code == 0, f"Failed to install dependencies for FSAL"
 
     build_requires_common = "git bison cmake dbus-devel flex gcc-c++ krb5-devel libacl-devel libblkid-devel libcap-devel redhat-rpm-config rpm-build xfsprogs-devel openssl-devel rdma-core-devel"
@@ -147,7 +147,7 @@ def setup_node_pynfs_cthon(server_node):
     session = RemoteSession(node_ip=server_node, user="root")
     
     logger.info("Installing dependencies on remote node for PyNFS & Cthon: %s", server_node)
-    _, code = run_cmd(session, "dnf -y install centos-release-ceph-tentacle epel-release dnf-plugins-core")
+    _, code = run_cmd(session, "dnf -y install centos-release-ceph-umbrella epel-release dnf-plugins-core")
     assert code == 0, f"Failed to install dependencies for PyNFS & Cthon"
 
     duffy_session = DuffySession()
@@ -178,10 +178,10 @@ def setup_node_vfs(server_node):
 
     logger.info("Installing dependencies on remote node for VFS %s", server_node)
     if version.startswith("10"):
-        run_cmd(session, "dnf -y install yum-utils centos-release-ceph-tentacle epel-release rpcbind")
+        run_cmd(session, "dnf -y install yum-utils centos-release-ceph-umbrella epel-release rpcbind")
     else:
         # CS9 and older — existing path
-        run_cmd(session, "dnf -y install centos-release-gluster yum-utils centos-release-ceph-tentacle epel-release rpcbind")
+        run_cmd(session, "dnf -y install centos-release-gluster yum-utils centos-release-ceph-umbrella epel-release rpcbind")
 
     logger.info("Starting rpcbind service on remote node for VFS %s", server_node)
     run_cmd(session, "systemctl start rpcbind")
